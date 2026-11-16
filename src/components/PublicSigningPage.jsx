@@ -290,6 +290,11 @@ export function PublicSigningPage({ token }) {
   }
 
   // 5. Active Signing Form (Mobile-Optimized)
+  const isLembur = Boolean(
+    (session?.formCategory && session.formCategory.toLowerCase().includes('lembur')) ||
+    (session?.docTitle && session.docTitle.toLowerCase().includes('lembur'))
+  );
+
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col items-center justify-start p-3 sm:p-6 font-sans">
       <div className="max-w-md w-full space-y-4">
@@ -350,9 +355,11 @@ export function PublicSigningPage({ token }) {
 
           {session.totalAmount > 0 && (
             <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between text-xs">
-              <span className="font-medium text-emerald-800">Total Nominal Dokumen:</span>
+              <span className="font-medium text-emerald-800">
+                {isLembur ? 'Total Jam Lembur:' : 'Total Nominal Dokumen:'}
+              </span>
               <span className="font-bold text-emerald-950 text-sm">
-                {formatRupiah(session.totalAmount)}
+                {isLembur ? `${session.totalAmount} Jam` : formatRupiah(session.totalAmount)}
               </span>
             </div>
           )}

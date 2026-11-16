@@ -278,7 +278,9 @@ export function HistoryModal({ isOpen, onClose, onLoadDoc, activeDocId = null })
                     </span>
                     {Number(doc.total_amount) > 0 && (
                       <span className="font-bold text-slate-800 text-[11px]">
-                        {formatRupiah(doc.total_amount)}
+                        {doc.type === 'lembur' || (doc.title && doc.title.toLowerCase().includes('lembur'))
+                          ? `${doc.total_amount} Jam`
+                          : formatRupiah(doc.total_amount)}
                       </span>
                     )}
                   </div>
