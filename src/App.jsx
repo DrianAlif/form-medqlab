@@ -29,7 +29,16 @@ import {
 } from './utils/sampleData';
 import { handleDownloadPDF, handlePrintDocument } from './utils/pdfExport';
 import { saveDocument } from './api/client';
-import { CheckCircle2, AlertCircle, RefreshCw, ZoomIn, ZoomOut, RotateCcw, Eye, Edit3, Download, Save } from 'lucide-react';
+import { CheckCircle2, AlertCircle, RefreshCw, ZoomIn, ZoomOut, RotateCcw, Eye, Edit3, Download, Save, ExternalLink, X } from 'lucide-react';
+
+const TAB_LABELS = {
+  kosan: '1. Uang Kosan',
+  makan: '2. Uang Makan',
+  lembur: '3. Uang Lembur',
+  akomodasi: '4. Laporan Akomodasi',
+  pembelian: '5. Pembelian Barang',
+  surat: '6. Surat Tugas / SPPD'
+};
 
 // Error Boundary to prevent any blank screen crash
 class ErrorBoundary extends Component {
@@ -150,10 +159,63 @@ function MainApp() {
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [toast, setToast] = useState(null);
+  const toastTimeoutRef = React.useRef(null);
 
-  const showToast = (message, type = 'success') => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3500);
+  // Set of token IDs that have already been processed / applied to prevent infinite overwrite loops
+  const processedTokensRef = React.useRef(new Set());
+  const isInitialSyncRef = React.useRef(true);
+
+  // Load previously processed tokens from localStorage
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('applimetis_processed_tokens');
+      if (stored) {
+        const arr = JSON.parse(stored);
+        if (Array.isArray(arr)) {
+          arr.forEach(id => processedTokensRef.current.add(id));
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const markTokenAsProcessed = (tokenId) => {
+    if (!tokenId) return;
+    processedTokensRef.current.add(tokenId);
+    try {
+      const arr = Array.from(processedTokensRef.current).slice(-200);
+      localStorage.setItem('applimetis_processed_tokens', JSON.stringify(arr));
+    } catch {
+      // ignore
+    }
+  };
+
+  const showToast = (toastInput, type = 'success') => {
+    if (toastTimeoutRef.current) {
+      clearTimeout(toastTimeoutRef.current);
+    }
+
+    if (typeof toastInput === 'string') {
+      setToast({ message: toastInput, type });
+      toastTimeoutRef.current = setTimeout(() => setToast(null), 4000);
+    } else if (toastInput && typeof toastInput === 'object') {
+      setToast({
+        type: 'success',
+        ...toastInput
+      });
+      const duration = toastInput.targetTab ? 8000 : 4000;
+      toastTimeoutRef.current = setTimeout(() => setToast(null), duration);
+    }
+  };
+
+  // Click on toast jumps straight to the corresponding tab/form without having to search for it
+  const handleToastClick = () => {
+    if (!toast) return;
+    if (toast.targetTab) {
+      setActiveTab(toast.targetTab);
+    }
+    setToast(null);
   };
 
   // Zoom Controls
@@ -365,9 +427,13 @@ function MainApp() {
   };
 
   // Immediate callback when public signature received from modal's live listener
-  const handleSignatureReceivedFromShare = (signature, signerName, slotFieldParam) => {
+  const handleSignatureReceivedFromShare = (signature, signerName, slotFieldParam, tokenParam) => {
     const slotField = slotFieldParam || shareSignModal.slotField;
     if (!slotField) return;
+
+    if (tokenParam) {
+      markTokenAsProcessed(tokenParam);
+    }
 
     let updatedData = null;
     if (activeTab === 'kosan') {
@@ -418,7 +484,12 @@ function MainApp() {
       autoSaveSignature(activeTab, updatedData, shareSignModal.slotTitle || slotField);
     }
 
-    showToast(`Tanda tangan untuk ${shareSignModal.slotTitle || slotField} berhasil diterima dari WhatsApp!`, 'success');
+    showToast({
+      message: `Tanda tangan untuk ${shareSignModal.slotTitle || slotField} berhasil diterima dari WhatsApp!`,
+      type: 'success',
+      targetTab: activeTab,
+      targetLabel: TAB_LABELS[activeTab]
+    });
   };
 
   // Background Auto-Sync: Polls server every 3s for signatures submitted via WhatsApp/Mobile
@@ -427,76 +498,98 @@ function MainApp() {
       const recentTokens = await getRecentSignTokens();
       if (!Array.isArray(recentTokens) || recentTokens.length === 0) return;
 
-      recentTokens.forEach(t => {
-        if (t.status === 'signed' && t.signature && t.slotField) {
+      // On initial mount, register all past signed tokens so old tokens never re-fire or overwrite manual edits
+      if (isInitialSyncRef.current) {
+        isInitialSyncRef.current = false;
+        recentTokens.forEach(t => {
+          if (t.token) {
+            processedTokensRef.current.add(t.token);
+          }
+        });
+        markTokenAsProcessed();
+        return;
+      }
+
+      // Process only new live tokens that haven't been applied yet
+      for (const t of recentTokens) {
+        if (t.status === 'signed' && t.signature && t.slotField && t.token) {
+          if (processedTokensRef.current.has(t.token)) {
+            continue; // Already processed! Never overwrite manual changes
+          }
+
+          markTokenAsProcessed(t.token);
+
           const cat = (t.formCategory || '').toLowerCase();
+          const title = (t.docTitle || '').toLowerCase();
           const slot = t.slotField;
           const sig = t.signature;
-          const signer = t.signerName || t.assignedName;
+          const signer = t.signerName || t.assignedName || 'Pejabat Terkait';
 
-          if (cat.includes('kosan') || cat.includes('kos')) {
+          let targetTab = 'kosan';
+          if (cat.includes('makan') || cat.includes('konsumsi') || title.includes('makan')) {
+            targetTab = 'makan';
+          } else if (cat.includes('lembur') || title.includes('lembur')) {
+            targetTab = 'lembur';
+          } else if (cat.includes('akomodasi') || cat.includes('dinas') || title.includes('akomodasi')) {
+            targetTab = 'akomodasi';
+          } else if (cat.includes('pembelian') || cat.includes('barang') || title.includes('pembelian')) {
+            targetTab = 'pembelian';
+          } else if (cat.includes('surat') || cat.includes('tugas') || cat.includes('sppd') || title.includes('surat')) {
+            targetTab = 'surat';
+          } else {
+            targetTab = 'kosan';
+          }
+
+          const nameField = slot.replace('Sign', 'Nama');
+          let updatedData = null;
+
+          if (targetTab === 'kosan') {
             setKosanData(prev => {
-              if (prev && prev[slot] !== sig) {
-                const nameField = slot.replace('Sign', 'Nama');
-                const next = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
-                autoSaveSignature('kosan', next, t.slotTitle || slot);
-                return next;
-              }
-              return prev;
+              updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
+              return updatedData;
             });
-          } else if (cat.includes('makan') || cat.includes('konsumsi')) {
+          } else if (targetTab === 'makan') {
             setMakanData(prev => {
-              if (prev && prev[slot] !== sig) {
-                const nameField = slot.replace('Sign', 'Nama');
-                const next = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
-                autoSaveSignature('makan', next, t.slotTitle || slot);
-                return next;
-              }
-              return prev;
+              updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
+              return updatedData;
             });
-          } else if (cat.includes('lembur')) {
+          } else if (targetTab === 'lembur') {
             setLemburData(prev => {
-              if (prev && prev[slot] !== sig) {
-                const nameField = slot.replace('Sign', 'Nama');
-                const next = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
-                autoSaveSignature('lembur', next, t.slotTitle || slot);
-                return next;
-              }
-              return prev;
+              updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
+              return updatedData;
             });
-          } else if (cat.includes('akomodasi') || cat.includes('dinas')) {
+          } else if (targetTab === 'akomodasi') {
             setAkomodasiData(prev => {
-              if (prev && prev[slot] !== sig) {
-                const nameField = slot.replace('Sign', 'Nama');
-                const next = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
-                autoSaveSignature('akomodasi', next, t.slotTitle || slot);
-                return next;
-              }
-              return prev;
+              updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
+              return updatedData;
             });
-          } else if (cat.includes('pembelian') || cat.includes('barang')) {
+          } else if (targetTab === 'pembelian') {
             setPembelianData(prev => {
-              if (prev && prev[slot] !== sig) {
-                const nameField = slot.replace('Sign', 'Nama');
-                const next = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
-                autoSaveSignature('pembelian', next, t.slotTitle || slot);
-                return next;
-              }
-              return prev;
+              updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
+              return updatedData;
             });
-          } else if (cat.includes('surat') || cat.includes('tugas') || cat.includes('sppd')) {
+          } else if (targetTab === 'surat') {
             setSuratData(prev => {
-              if (prev && prev[slot] !== sig) {
-                const nameField = slot.replace('Sign', 'Nama');
-                const next = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
-                autoSaveSignature('surat', next, t.slotTitle || slot);
-                return next;
-              }
-              return prev;
+              updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
+              return updatedData;
             });
           }
+
+          // Auto-save the updated document to D1
+          if (updatedData) {
+            autoSaveSignature(targetTab, updatedData, t.slotTitle || slot);
+          }
+
+          // Show interactive clickable notification
+          showToast({
+            message: `Tanda tangan "${signer}" tersimpan otomatis ke D1!`,
+            type: 'success',
+            targetTab: targetTab,
+            targetLabel: TAB_LABELS[targetTab],
+            slotTitle: t.slotTitle || slot
+          });
         }
-      });
+      }
     } catch (e) {
       console.warn('Error syncing signatures:', e);
     }
@@ -660,15 +753,56 @@ function MainApp() {
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-slate-100 font-sans print:h-auto print:w-full print:bg-white print:overflow-visible">
-      {/* Toast Notification */}
+      {/* Toast Notification (Clickable to jump directly to form) */}
       {toast && (
-        <div className="fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-3 rounded-xl shadow-lg bg-slate-900 text-white text-xs font-medium animate-bounce">
+        <div
+          onClick={handleToastClick}
+          className={`fixed top-4 right-4 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-2xl text-xs font-medium border transition-all duration-200 select-none ${
+            toast.targetTab
+              ? 'bg-slate-900 text-white border-slate-700/80 cursor-pointer hover:bg-slate-800 hover:ring-2 hover:ring-emerald-500/40 active:scale-95'
+              : toast.type === 'error'
+              ? 'bg-rose-950 text-rose-100 border-rose-800'
+              : 'bg-slate-900 text-white border-slate-700'
+          }`}
+          title={toast.targetTab ? `Klik untuk langsung menuju ${toast.targetLabel || 'formulir ini'}` : undefined}
+        >
           {toast.type === 'error' ? (
-            <AlertCircle className="w-4 h-4 text-rose-400" />
+            <div className="w-6 h-6 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center shrink-0 border border-rose-500/30">
+              <AlertCircle className="w-3.5 h-3.5" />
+            </div>
           ) : (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <div className="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-500/30">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            </div>
           )}
-          <span>{toast.message}</span>
+
+          <div className="min-w-0 pr-1">
+            <span className="font-semibold block text-slate-100 leading-snug">{toast.message}</span>
+            {toast.targetTab && (
+              <span className="text-[11px] text-emerald-400 font-bold flex items-center gap-1 mt-0.5">
+                <span>👉 Klik untuk langsung buka form {toast.targetLabel}</span>
+                <ExternalLink className="w-3 h-3 inline" />
+              </span>
+            )}
+          </div>
+
+          {toast.targetTab && (
+            <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold shadow-xs shrink-0 ml-1">
+              Buka Form ↗
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setToast(null);
+            }}
+            className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition shrink-0 ml-0.5"
+            title="Tutup"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
