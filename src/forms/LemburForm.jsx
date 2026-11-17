@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, PenTool, Calendar, Sparkles, Clock, CheckCircle, Wand2, CalendarRange, Filter } from 'lucide-react';
+import { Plus, Trash2, PenTool, Calendar, Sparkles, Clock, CheckCircle, Wand2, CalendarRange, Filter, GripVertical, ChevronUp, ChevronDown, ArrowDown, Copy } from 'lucide-react';
 import { formatSlashDate, getIndonesianDayName } from '../utils/dateUtils';
 import { generateOvertimeEntries, getHolidayInfo, MONTH_NAMES_ID } from '../utils/holidays';
 import { SignatureActionButton } from '../components/SignatureActionButton';
@@ -60,6 +60,79 @@ export function LemburForm({ data, onChange, onOpenSignatureModal, onOpenShareLi
 
   const removeItem = (index) => {
     const newItems = (data.items || []).filter((_, i) => i !== index);
+    onChange({ ...data, items: newItems });
+  };
+
+  // Drag and drop & move row helpers
+  const [draggedIdx, setDraggedIdx] = useState(null);
+  const [dragOverIdx, setDragOverIdx] = useState(null);
+
+  const handleDragStart = (e, index) => {
+    setDraggedIdx(index);
+    e.dataTransfer.effectAllowed = 'move';
+    try {
+      e.dataTransfer.setData('text/plain', String(index));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleDragOver = (e, index) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOverIdx !== index) {
+      setDragOverIdx(index);
+    }
+  };
+
+  const handleDragEnd = () => {
+    setDraggedIdx(null);
+    setDragOverIdx(null);
+  };
+
+  const handleDrop = (e, targetIndex) => {
+    e.preventDefault();
+    if (draggedIdx === null || draggedIdx === targetIndex) {
+      setDraggedIdx(null);
+      setDragOverIdx(null);
+      return;
+    }
+    const newItems = [...(data.items || [])];
+    const [movedItem] = newItems.splice(draggedIdx, 1);
+    newItems.splice(targetIndex, 0, movedItem);
+    onChange({ ...data, items: newItems });
+    setDraggedIdx(null);
+    setDragOverIdx(null);
+  };
+
+  const moveItem = (fromIndex, toIndex) => {
+    if (toIndex < 0 || toIndex >= (data.items || []).length) return;
+    const newItems = [...(data.items || [])];
+    const [movedItem] = newItems.splice(fromIndex, 1);
+    newItems.splice(toIndex, 0, movedItem);
+    onChange({ ...data, items: newItems });
+  };
+
+  const copyKeteranganToNext = (fromIndex) => {
+    if (fromIndex >= (data.items || []).length - 1) return;
+    const newItems = [...(data.items || [])];
+    const sourceKeterangan = newItems[fromIndex]?.keterangan || '';
+    newItems[fromIndex + 1] = {
+      ...newItems[fromIndex + 1],
+      keterangan: sourceKeterangan
+    };
+    onChange({ ...data, items: newItems });
+  };
+
+  const copyKeteranganToAllBelow = (fromIndex) => {
+    const newItems = [...(data.items || [])];
+    const sourceKeterangan = newItems[fromIndex]?.keterangan || '';
+    for (let i = fromIndex + 1; i < newItems.length; i++) {
+      newItems[i] = {
+        ...newItems[i],
+        keterangan: sourceKeterangan
+      };
+    }
     onChange({ ...data, items: newItems });
   };
 
@@ -578,14 +651,31 @@ export function LemburForm({ data, onChange, onOpenSignatureModal, onOpenShareLi
           {(data.items || []).map((item, idx) => (
             <div
               key={item.id || idx}
-              className={`p-3.5 rounded-xl space-y-2 text-xs border ${
-                item.isHoliday || (item.hari && item.hari.includes('('))
+              draggable
+              onDragStart={(e) => handleDragStart(e, idx)}
+              onDragOver={(e) => handleDragOver(e, idx)}
+              onDrop={(e) => handleDrop(e, idx)}
+              onDragEnd={handleDragEnd}
+              className={`p-3.5 rounded-xl space-y-2.5 text-xs border transition-all ${
+                draggedIdx === idx
+                  ? 'opacity-40 scale-[0.99] border-dashed border-blue-400 bg-blue-50/40 shadow-inner'
+                  : dragOverIdx === idx
+                  ? 'border-blue-500 ring-2 ring-blue-300 bg-blue-50/60 shadow-md'
+                  : item.isHoliday || (item.hari && item.hari.includes('('))
                   ? 'bg-red-50/60 border-red-200'
-                  : 'bg-slate-50 border-slate-200'
+                  : 'bg-slate-50 border-slate-200 hover:border-slate-300'
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="font-bold text-slate-700 flex items-center gap-2">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {/* Drag & Drop Handle */}
+                  <div
+                    className="cursor-grab active:cursor-grabbing text-slate-400 hover:text-slate-700 p-1 rounded hover:bg-slate-200 transition"
+                    title="Drag & Drop untuk memindahkan urutan baris ke atas / bawah"
+                  >
+                    <GripVertical className="w-4 h-4" />
+                  </div>
+
                   <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
                     item.isHoliday || (item.hari && item.hari.includes('('))
                       ? 'bg-red-200 text-red-800'
@@ -593,13 +683,36 @@ export function LemburForm({ data, onChange, onOpenSignatureModal, onOpenShareLi
                   }`}>
                     {idx + 1}
                   </span>
-                  Baris #{idx + 1}
+                  <span className="font-bold text-slate-700">Baris #{idx + 1}</span>
+
+                  {/* Move Up / Down Quick Buttons */}
+                  <div className="inline-flex items-center gap-0.5 bg-white border border-slate-200 rounded-md p-0.5 ml-1 shadow-2xs">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveItem(idx, idx - 1)}
+                      className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-25 disabled:cursor-not-allowed transition"
+                      title="Pindah Baris ke Atas (Urutan Sebelumnya)"
+                    >
+                      <ChevronUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === (data.items || []).length - 1}
+                      onClick={() => moveItem(idx, idx + 1)}
+                      className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-25 disabled:cursor-not-allowed transition"
+                      title="Pindah Baris ke Bawah (Urutan Berikutnya)"
+                    >
+                      <ChevronDown className="w-3 h-3" />
+                    </button>
+                  </div>
+
                   {(item.isHoliday || (item.hari && item.hari.includes('('))) && (
                     <span className="text-[10px] px-2 py-0.5 bg-red-100 text-red-800 rounded font-semibold">
                       Tanggal Merah / Libur Nasional
                     </span>
                   )}
-                </span>
+                </div>
 
                 <div className="flex items-center gap-3">
                   <label className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
@@ -616,13 +729,15 @@ export function LemburForm({ data, onChange, onOpenSignatureModal, onOpenShareLi
                     type="button"
                     onClick={() => removeItem(idx)}
                     className="text-rose-500 hover:bg-rose-50 p-1 rounded transition"
+                    title="Hapus baris ini"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+              {/* Baris Atas: Parameter Waktu & Hari */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 <div>
                   <label className="block text-[10px] text-slate-500 font-semibold mb-0.5">Tanggal</label>
                   <input
@@ -630,7 +745,7 @@ export function LemburForm({ data, onChange, onOpenSignatureModal, onOpenShareLi
                     value={item.tanggal}
                     onChange={(e) => updateItem(idx, 'tanggal', e.target.value)}
                     placeholder="18/07/2026"
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-xs"
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-xs font-medium"
                   />
                 </div>
                 <div>
@@ -639,24 +754,11 @@ export function LemburForm({ data, onChange, onOpenSignatureModal, onOpenShareLi
                     type="text"
                     value={item.hari}
                     onChange={(e) => updateItem(idx, 'hari', e.target.value)}
-                    placeholder="Sabtu / Minggu / Senin (Hari Kemerdekaan)"
+                    placeholder="Sabtu / Minggu / Libur"
                     className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-xs"
                   />
                 </div>
-                <div className="md:col-span-2">
-                  <label className="block text-[10px] text-slate-500 font-semibold mb-0.5">Keterangan Kompensasi</label>
-                  <input
-                    type="text"
-                    value={item.keterangan}
-                    onChange={(e) => updateItem(idx, 'keterangan', e.target.value)}
-                    placeholder="Support RSCM"
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                <div>
+                <div className="col-span-2 sm:col-span-1">
                   <label className="block text-[10px] text-slate-500 font-semibold mb-0.5">Waktu / Jam</label>
                   <input
                     type="text"
@@ -667,7 +769,7 @@ export function LemburForm({ data, onChange, onOpenSignatureModal, onOpenShareLi
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] text-slate-500 font-semibold mb-0.5">Jumlah Hari</label>
+                  <label className="block text-[10px] text-slate-500 font-semibold mb-0.5 text-center">Jml Hari</label>
                   <input
                     type="number"
                     value={item.hariCount}
@@ -676,14 +778,52 @@ export function LemburForm({ data, onChange, onOpenSignatureModal, onOpenShareLi
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] text-slate-500 font-semibold mb-0.5">Jumlah Jam</label>
+                  <label className="block text-[10px] text-slate-500 font-semibold mb-0.5 text-center">Jml Jam</label>
                   <input
                     type="number"
                     value={item.jamCount}
                     onChange={(e) => updateItem(idx, 'jamCount', e.target.value)}
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-xs text-center"
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white text-xs text-center font-bold text-slate-800"
                   />
                 </div>
+              </div>
+
+              {/* Baris Bawah: Bagian Keterangan Kompensasi (Pindah ke Bawah, Lebar Penuh) */}
+              <div className="pt-0.5">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[10px] text-slate-600 font-bold flex items-center gap-1">
+                    <span>Keterangan Kompensasi:</span>
+                  </label>
+                  {idx < (data.items || []).length - 1 && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => copyKeteranganToNext(idx)}
+                        title="Salin keterangan ini ke 1 baris tepat di bawahnya"
+                        className="text-[10px] text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded border border-blue-200 font-semibold transition flex items-center gap-1"
+                      >
+                        <ArrowDown className="w-2.5 h-2.5" />
+                        <span>Salin ke Bawah</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyKeteranganToAllBelow(idx)}
+                        title="Salin keterangan ini ke semua baris di bawahnya"
+                        className="text-[10px] text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded border border-indigo-200 font-semibold transition flex items-center gap-1"
+                      >
+                        <Copy className="w-2.5 h-2.5" />
+                        <span>Salin ke Semua</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={item.keterangan}
+                  onChange={(e) => updateItem(idx, 'keterangan', e.target.value)}
+                  placeholder="Contoh: Update RSCM PK,MK,PA / Support Go-Live"
+                  className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white text-xs focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs font-medium text-slate-800"
+                />
               </div>
             </div>
           ))}
