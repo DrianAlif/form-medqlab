@@ -294,6 +294,10 @@ export function PublicSigningPage({ token }) {
     (session?.formCategory && session.formCategory.toLowerCase().includes('lembur')) ||
     (session?.docTitle && session.docTitle.toLowerCase().includes('lembur'))
   );
+  const isCuti = Boolean(
+    (session?.formCategory && session.formCategory.toLowerCase().includes('cuti')) ||
+    (session?.docTitle && session.docTitle.toLowerCase().includes('cuti'))
+  );
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col items-center justify-start p-3 sm:p-6 font-sans">
@@ -356,10 +360,10 @@ export function PublicSigningPage({ token }) {
           {session.totalAmount > 0 && (
             <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between text-xs">
               <span className="font-medium text-emerald-800">
-                {isLembur ? 'Total Jam Lembur:' : 'Total Nominal Dokumen:'}
+                {isLembur ? 'Total Jam Lembur:' : isCuti ? 'Total Hari Cuti:' : 'Total Nominal Dokumen:'}
               </span>
               <span className="font-bold text-emerald-950 text-sm">
-                {isLembur ? `${session.totalAmount} Jam` : formatRupiah(session.totalAmount)}
+                {isLembur ? `${session.totalAmount} Jam` : isCuti ? `${session.totalAmount} Hari` : formatRupiah(session.totalAmount)}
               </span>
             </div>
           )}

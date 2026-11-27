@@ -68,6 +68,39 @@ export const DEFAULT_EMPLOYEES = [
     position: "Lead Implementor",
     phone: "0817-5566-7788",
     avatar: "https://images.unsplash.com/photo-1492562080023-ab3db95bfbce?w=150&auto=format&fit=crop&q=80"
+  },
+  {
+    id: "EMP007",
+    nik: "APS-2026007",
+    name: "Adam Fauzi Ahmad",
+    role: "employee",
+    roleLabel: "QA Engineer",
+    department: "Development",
+    position: "QA",
+    phone: "0812-3456-7890",
+    avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80"
+  },
+  {
+    id: "EMP008",
+    nik: "APS-HRD-001",
+    name: "Dewi Rosni",
+    role: "manager",
+    roleLabel: "HRD Manager",
+    department: "Human Resources",
+    position: "HRD Manager",
+    phone: "0813-8899-7766",
+    avatar: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80"
+  },
+  {
+    id: "EMP009",
+    nik: "APS-REV-001",
+    name: "Enjay Tarigan",
+    role: "manager",
+    roleLabel: "Finance & Reviewer",
+    department: "Finance",
+    position: "Finance Reviewer",
+    phone: "0812-9988-7711",
+    avatar: "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=150&auto=format&fit=crop&q=80"
   }
 ];
 

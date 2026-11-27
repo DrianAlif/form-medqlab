@@ -61,6 +61,12 @@ function getSignatureSummary(doc) {
       { role: 'Pejabat', name: d.pejabatNama, signed: Boolean(d.pejabatSign) },
       { role: 'Personel', name: d.personelNama, signed: Boolean(d.personelSign) }
     ];
+  } else if (type === 'cuti') {
+    return [
+      { role: 'Pemohon', name: d.pemohonNama || d.nama, signed: Boolean(d.pemohonSign) },
+      { role: 'HOD', name: d.hodNama, signed: Boolean(d.hodSign) },
+      { role: 'HRD', name: d.hrNama, signed: Boolean(d.hrSign) }
+    ];
   }
   return [];
 }
@@ -175,7 +181,8 @@ export function HistoryModal({ isOpen, onClose, onLoadDoc, activeDocId = null })
                 lembur: { label: '3. Uang Lembur', color: 'bg-purple-100 text-purple-800 border-purple-200' },
                 akomodasi: { label: '4. Akomodasi', color: 'bg-amber-100 text-amber-800 border-amber-200' },
                 pembelian: { label: '5. Pembelian', color: 'bg-rose-100 text-rose-800 border-rose-200' },
-                surat: { label: '6. Surat Tugas', color: 'bg-indigo-100 text-indigo-800 border-indigo-200' }
+                surat: { label: '6. Surat Tugas', color: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
+                cuti: { label: '7. Form Cuti', color: 'bg-teal-100 text-teal-800 border-teal-200' }
               };
               const tag = typeLabels[doc.type] || { label: doc.type || 'Dokumen', color: 'bg-slate-100 text-slate-800 border-slate-200' };
 
@@ -280,6 +287,8 @@ export function HistoryModal({ isOpen, onClose, onLoadDoc, activeDocId = null })
                       <span className="font-bold text-slate-800 text-[11px]">
                         {doc.type === 'lembur' || (doc.title && doc.title.toLowerCase().includes('lembur'))
                           ? `${doc.total_amount} Jam`
+                          : doc.type === 'cuti' || (doc.title && doc.title.toLowerCase().includes('cuti'))
+                          ? `${doc.total_amount} Hari`
                           : formatRupiah(doc.total_amount)}
                       </span>
                     )}

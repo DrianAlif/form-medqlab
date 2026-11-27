@@ -1,6 +1,6 @@
 import React from 'react';
 import { Logo } from './Logo';
-import { Download, Printer, Save, FolderOpen, RotateCcw, Home, Utensils, CalendarDays, Receipt, ShoppingBag, FileText, Cloud, Edit3, Eye, RefreshCw, Plus, Check } from 'lucide-react';
+import { Download, Printer, Save, FolderOpen, RotateCcw, Home, Utensils, CalendarDays, Receipt, ShoppingBag, FileText, CalendarCheck, Cloud, Edit3, Eye, RefreshCw, Plus, Check } from 'lucide-react';
 
 export function Header({
   activeTab,
@@ -22,7 +22,8 @@ export function Header({
     { id: 'lembur', label: '3. Uang Lembur', icon: CalendarDays, badge: 'Landscape' },
     { id: 'akomodasi', label: '4. Laporan Akomodasi', icon: Receipt, badge: 'Landscape / Multi' },
     { id: 'pembelian', label: '5. Pembelian Barang', icon: ShoppingBag, badge: 'Landscape' },
-    { id: 'surat', label: '6. Surat Tugas / SPPD', icon: FileText, badge: 'Portrait' }
+    { id: 'surat', label: '6. Surat Tugas / SPPD', icon: FileText, badge: 'Portrait' },
+    { id: 'cuti', label: '7. Form Cuti', icon: CalendarCheck, badge: 'Portrait' }
   ];
 
   return (

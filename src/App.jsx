@@ -6,12 +6,14 @@ import { LemburForm } from './forms/LemburForm';
 import { AkomodasiForm } from './forms/AkomodasiForm';
 import { PembelianForm } from './forms/PembelianForm';
 import { SuratForm } from './forms/SuratForm';
+import { CutiForm } from './forms/CutiForm';
 import { KosanPreview } from './templates/KosanPreview';
 import { MakanPreview } from './templates/MakanPreview';
 import { LemburPreview } from './templates/LemburPreview';
 import { AkomodasiPreview } from './templates/AkomodasiPreview';
 import { PembelianPreview } from './templates/PembelianPreview';
 import { SuratPreview } from './templates/SuratPreview';
+import { CutiPreview } from './templates/CutiPreview';
 import { SignatureModal } from './components/SignatureModal';
 import { HistoryModal } from './components/HistoryModal';
 import { PublicSigningPage } from './components/PublicSigningPage';
@@ -25,7 +27,8 @@ import {
   initialLemburData,
   initialAkomodasiData,
   initialPembelianData,
-  initialSuratData
+  initialSuratData,
+  initialCutiData
 } from './utils/sampleData';
 import { handleDownloadPDF, handlePrintDocument } from './utils/pdfExport';
 import { saveDocument } from './api/client';
@@ -37,7 +40,8 @@ const TAB_LABELS = {
   lembur: '3. Uang Lembur',
   akomodasi: '4. Laporan Akomodasi',
   pembelian: '5. Pembelian Barang',
-  surat: '6. Surat Tugas / SPPD'
+  surat: '6. Surat Tugas / SPPD',
+  cuti: '7. Form Cuti'
 };
 
 // Error Boundary to prevent any blank screen crash
@@ -105,7 +109,8 @@ function MainApp() {
     lembur: null,
     akomodasi: null,
     pembelian: null,
-    surat: null
+    surat: null,
+    cuti: null
   });
   const activeDocsRef = React.useRef(activeDocs);
   useEffect(() => {
@@ -118,6 +123,7 @@ function MainApp() {
   const [akomodasiData, setAkomodasiData] = useState(initialAkomodasiData);
   const [pembelianData, setPembelianData] = useState(initialPembelianData);
   const [suratData, setSuratData] = useState(initialSuratData);
+  const [cutiData, setCutiData] = useState(initialCutiData);
 
   // Responsive default Zoom Level
   const [zoomLevel, setZoomLevel] = useState(0.85);
@@ -284,6 +290,9 @@ function MainApp() {
     } else if (tab === 'surat') {
       title = `Surat Tugas - ${data.personelNama || 'Personel'} (${data.nomorSurat || 'SPPD'})`;
       total = 0;
+    } else if (tab === 'cuti') {
+      title = `Form Cuti - ${data.nama || 'Karyawan'} (${data.jenisCuti || 'Cuti Tahunan'})`;
+      total = Number(data.jumlahHari) || 1;
     }
     return { title, total };
   };
@@ -296,6 +305,7 @@ function MainApp() {
       case 'akomodasi': return akomodasiData;
       case 'pembelian': return pembelianData;
       case 'surat': return suratData;
+      case 'cuti': return cutiData;
       default: return kosanData;
     }
   };
@@ -359,6 +369,9 @@ function MainApp() {
     } else if (activeTab === 'surat') {
       updatedData = { ...suratData, [targetField]: dataUrl };
       setSuratData(updatedData);
+    } else if (activeTab === 'cuti') {
+      updatedData = { ...cutiData, [targetField]: dataUrl };
+      setCutiData(updatedData);
     }
 
     if (updatedData) {
@@ -412,6 +425,11 @@ function MainApp() {
       cat = 'Surat Tugas & SPPD';
       title = `Surat Tugas - ${suratData.personelNama || 'Personel'}`;
       details = suratData;
+    } else if (activeTab === 'cuti') {
+      cat = 'Form Cuti';
+      title = `Permohonan Cuti - ${cutiData.nama || 'Karyawan'}`;
+      total = Number(cutiData.jumlahHari) || 1;
+      details = cutiData;
     }
 
     setShareSignModal({
@@ -478,6 +496,13 @@ function MainApp() {
         if (!updatedData[nameField]) updatedData[nameField] = signerName;
       }
       setSuratData(updatedData);
+    } else if (activeTab === 'cuti') {
+      updatedData = { ...cutiData, [slotField]: signature };
+      if (signerName) {
+        const nameField = slotField.replace('Sign', 'Nama');
+        if (!updatedData[nameField]) updatedData[nameField] = signerName;
+      }
+      setCutiData(updatedData);
     }
 
     if (updatedData) {
@@ -536,6 +561,8 @@ function MainApp() {
             targetTab = 'pembelian';
           } else if (cat.includes('surat') || cat.includes('tugas') || cat.includes('sppd') || title.includes('surat')) {
             targetTab = 'surat';
+          } else if (cat.includes('cuti') || title.includes('cuti')) {
+            targetTab = 'cuti';
           } else {
             targetTab = 'kosan';
           }
@@ -570,6 +597,11 @@ function MainApp() {
             });
           } else if (targetTab === 'surat') {
             setSuratData(prev => {
+              updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
+              return updatedData;
+            });
+          } else if (targetTab === 'cuti') {
+            setCutiData(prev => {
               updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
               return updatedData;
             });
@@ -612,6 +644,7 @@ function MainApp() {
       if (activeTab === 'akomodasi') setAkomodasiData(initialAkomodasiData);
       if (activeTab === 'pembelian') setPembelianData(initialPembelianData);
       if (activeTab === 'surat') setSuratData(initialSuratData);
+      if (activeTab === 'cuti') setCutiData(initialCutiData);
 
       setActiveDocs(prev => ({
         ...prev,
@@ -689,6 +722,8 @@ function MainApp() {
       setPembelianData({ ...initialPembelianData, ...parsedData });
     } else if (targetType === 'surat') {
       setSuratData({ ...initialSuratData, ...parsedData });
+    } else if (targetType === 'cuti') {
+      setCutiData({ ...initialCutiData, ...parsedData });
     }
 
     setActiveDocs(prev => ({
@@ -727,6 +762,9 @@ function MainApp() {
       orientation = 'landscape';
     } else if (activeTab === 'surat') {
       filename = `Surat_Tugas_${suratData.personelNama || 'Personel'}_${suratData.nomorSurat || 'SPPD'}.pdf`;
+      orientation = 'portrait';
+    } else if (activeTab === 'cuti') {
+      filename = `Form_Cuti_${cutiData.nama || 'Karyawan'}_${cutiData.tanggalPengajuan || '2026'}.pdf`;
       orientation = 'portrait';
     }
 
@@ -898,6 +936,15 @@ function MainApp() {
                 onOpenShareLink={handleOpenShareSign}
               />
             )}
+
+            {activeTab === 'cuti' && (
+              <CutiForm
+                data={cutiData}
+                onChange={setCutiData}
+                onOpenSignatureModal={handleOpenSignature}
+                onOpenShareLink={handleOpenShareSign}
+              />
+            )}
           </div>
         </section>
 
@@ -921,7 +968,7 @@ function MainApp() {
                   ? 'Landscape (Multi-Halaman)'
                   : activeTab === 'pembelian'
                   ? 'Landscape (1 Halaman)'
-                  : activeTab === 'surat'
+                  : activeTab === 'surat' || activeTab === 'cuti'
                   ? 'Portrait (1 Halaman)'
                   : 'Portrait (2 Halaman)'}
               </span>
@@ -984,6 +1031,7 @@ function MainApp() {
               {activeTab === 'akomodasi' && <AkomodasiPreview data={akomodasiData} />}
               {activeTab === 'pembelian' && <PembelianPreview data={pembelianData} />}
               {activeTab === 'surat' && <SuratPreview data={suratData} />}
+              {activeTab === 'cuti' && <CutiPreview data={cutiData} />}
             </div>
           </div>
         </section>

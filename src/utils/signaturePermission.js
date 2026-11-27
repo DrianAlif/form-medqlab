@@ -39,7 +39,7 @@ export function canSignSlot(currentUser, assignedName = '', slotType = 'general'
   }
 
   if (currentUser.role === 'manager') {
-    if (['hod', 'review', 'reviewer', 'diketahui'].includes(slotType.toLowerCase())) {
+    if (['hod', 'review', 'reviewer', 'diketahui', 'hr', 'hrd'].includes(slotType.toLowerCase())) {
       return true;
     }
   }
