@@ -78,3 +78,36 @@ export function getTodayIndonesianDate() {
   const now = new Date();
   return `${now.getDate()} ${MONTHS_ID[now.getMonth()]} ${now.getFullYear()}`;
 }
+
+const MONTHS_EN = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'
+];
+
+const DAYS_EN = [
+  'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'
+];
+
+function parseDateSafe(dateString) {
+  if (!dateString) return null;
+  const isoMatch = String(dateString).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    return new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+  }
+  const d = new Date(dateString);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+export function formatEnglishFullDate(dateString) {
+  if (!dateString) return '';
+  const date = parseDateSafe(dateString);
+  if (!date) return dateString;
+  return `${DAYS_EN[date.getDay()]}, ${date.getDate()} ${MONTHS_EN[date.getMonth()]} ${date.getFullYear()}`;
+}
+
+export function formatEnglishDate(dateString) {
+  if (!dateString) return '';
+  const date = parseDateSafe(dateString);
+  if (!date) return dateString;
+  return `${date.getDate()} ${MONTHS_EN[date.getMonth()]} ${date.getFullYear()}`;
+}

@@ -275,29 +275,29 @@ export const initialSuratData = {
 export const initialCutiData = {
   nomorSurat: '001/HRD-CUTI/XI/2026',
   tanggalPengajuan: '2026-11-23',
-  
+
   // Informasi Karyawan Pemohon
   nama: 'Adam Fauzi Ahmad',
   nik: 'APS-2026007',
   jabatan: 'QA',
   departemen: 'Development',
   telepon: '0812-3456-7890',
-  alamatCuti: 'Jl. Pemuda No. 12, Jakarta Timur',
-  
+  alamatCuti: '',
+
   // Detail Permohonan Cuti
-  jenisCuti: 'Cuti Tahunan', // 'Cuti Tahunan' | 'Cuti Khusus' | 'Cuti Sakit' | 'Cuti Melahirkan' | 'Lainnya'
+  jenisCuti: 'Cuti Tahunan',
   tanggalMulai: '2026-11-26',
   tanggalSelesai: '2026-11-27',
   jumlahHari: 2,
-  alasanCuti: 'Keperluan Keluarga',
-  
+  alasanCuti: '',
+
   // Notes for HoD & Pendelegasian Tugas
-  statusPekerjaan: 'New BUG Found At Leave Periode, And Task medqlab V3 become Ready to QA At Leave Periode',
-  penggantiNama: 'Galih Wicaksono',
-  penggantiJabatan: 'Lead Developer',
+  statusPekerjaan: 'New BUG Found At Leave Periode,And  Task medqlab V3 become Ready to QA At Leave Periode',
+  penggantiNama: '',
+  penggantiJabatan: '',
   penggantiSign: '',
-  penggantiTanggal: '2026-11-23',
-  
+  penggantiTanggal: '',
+
   // Extended Leave (Optional)
   isExtended: false,
   originalPeriod: '',
@@ -305,24 +305,27 @@ export const initialCutiData = {
   alasanPerpanjangan: '',
 
   // HR Notes
-  totalCuti: 12,
-  cutiDiambil: 2,
-  sisaCuti: 10,
-  hrCatatan: 'Hak cuti tahunan mencukupi.',
+  totalCuti: '',
+  cutiDiambil: '',
+  sisaCuti: '',
+  hrCatatan: '',
 
-  // Tanda Tangan & Persetujuan (3 Pihak)
+  // Tanda Tangan & Persetujuan
   pemohonNama: 'Adam Fauzi Ahmad',
   pemohonSign: '',
-  pemohonTanggal: '2026-11-23',
+  pemohonTanggal: '',
 
   hodNama: 'Ikhsan Akbar',
   hodJabatan: 'HOD Development',
   hodSign: '',
   hodTanggal: '2026-11-23',
 
+  hod2Nama: '',
+  hod2Sign: '',
+
   hrNama: 'Dewi Rosni',
   hrJabatan: 'HRD Manager',
   hrSign: '',
-  hrTanggal: '2026-11-24'
+  hrTanggal: ''
 };
 
