@@ -10,10 +10,59 @@ import {
   Loader2, 
   Lock,
   Eraser,
-  Trash2
+  Trash2,
+  Upload,
+  Image as ImageIcon
 } from 'lucide-react';
 import { getPublicSignSession, submitPublicSignature } from '../services/publicSignService';
 import { formatRupiah } from '../utils/currency';
+
+/**
+ * Resize an uploaded signature image so it fits cleanly inside PDFs & D1,
+ * optionally converting near-white paper backgrounds to transparent pixels.
+ */
+function processSignatureFile(dataUrl, { maxWidth = 600, maxHeight = 280, removeWhiteBg = true } = {}) {
+  return new Promise((resolve, reject) => {
+    const img = new window.Image();
+    img.onload = () => {
+      const scale = Math.min(1, maxWidth / (img.width || 1), maxHeight / (img.height || 1));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+
+      if (removeWhiteBg) {
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const px = imgData.data;
+        for (let i = 0; i < px.length; i += 4) {
+          const r = px[i];
+          const g = px[i + 1];
+          const b = px[i + 2];
+          const a = px[i + 3];
+          if (a === 0) continue;
+          const minC = Math.min(r, g, b);
+          const maxC = Math.max(r, g, b);
+          // Neutral light/white paper background -> fade out alpha smoothly
+          if (minC > 215 && (maxC - minC) < 28) {
+            px[i + 3] = 0;
+          } else if (minC > 180 && (maxC - minC) < 28) {
+            const factor = (215 - minC) / 35;
+            px[i + 3] = Math.round(a * Math.max(0, Math.min(1, factor)));
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+      }
+
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.onerror = () => reject(new Error('Gagal memproses file gambar tanda tangan.'));
+    img.src = dataUrl;
+  });
+}
 
 export function PublicSigningPage({ token }) {
   const [loading, setLoading] = useState(true);
@@ -23,11 +72,17 @@ export function PublicSigningPage({ token }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState(false);
 
-  // Canvas refs and state
+  // Canvas & upload refs and state
   const canvasRef = useRef(null);
+  const fileInputRef = useRef(null);
   const isDrawingRef = useRef(false);
+  const [signMode, setSignMode] = useState('draw'); // 'draw' | 'upload'
   const [hasDrawn, setHasDrawn] = useState(false);
   const [mousePos, setMousePos] = useState(null);
+  const [rawUploadDataUrl, setRawUploadDataUrl] = useState(null);
+  const [uploadedDataUrl, setUploadedDataUrl] = useState(null);
+  const [removeWhiteBg, setRemoveWhiteBg] = useState(true);
+  const [uploadError, setUploadError] = useState(null);
 
   // Fetch session on load
   useEffect(() => {
@@ -156,17 +211,83 @@ export function PublicSigningPage({ token }) {
     setHasDrawn(false);
   };
 
-  const handleSubmitSignature = async () => {
-    if (!hasDrawn) {
-      alert('Silakan goreskan tanda tangan Anda pada kotak terlebih dahulu.');
+  const handleClearUpload = () => {
+    setRawUploadDataUrl(null);
+    setUploadedDataUrl(null);
+    setUploadError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handleClearActive = () => {
+    if (signMode === 'upload') {
+      handleClearUpload();
+    } else {
+      handleClearCanvas();
+    }
+  };
+
+  const handleSignatureFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadError(null);
+
+    if (!file.type.startsWith('image/')) {
+      setUploadError('File harus berupa gambar (PNG, JPG, atau WEBP).');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setUploadError('Ukuran gambar terlalu besar (maksimal 10 MB).');
       return;
     }
 
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      const rawUrl = evt.target?.result;
+      if (!rawUrl) return;
+      try {
+        const processed = await processSignatureFile(rawUrl, { removeWhiteBg });
+        setRawUploadDataUrl(rawUrl);
+        setUploadedDataUrl(processed);
+      } catch (err) {
+        setUploadError(err.message || 'Gagal membaca file gambar.');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
-    // Export signature as PNG data URL
-    const signatureDataUrl = canvas.toDataURL('image/png');
+  const handleToggleRemoveWhiteBg = async (checked) => {
+    setRemoveWhiteBg(checked);
+    if (rawUploadDataUrl) {
+      try {
+        const processed = await processSignatureFile(rawUploadDataUrl, { removeWhiteBg: checked });
+        setUploadedDataUrl(processed);
+      } catch (err) {
+        setUploadError(err.message || 'Gagal memproses ulang gambar.');
+      }
+    }
+  };
+
+  const hasValidSignature = signMode === 'upload' ? Boolean(uploadedDataUrl) : hasDrawn;
+
+  const handleSubmitSignature = async () => {
+    let signatureDataUrl = '';
+    if (signMode === 'upload') {
+      if (!uploadedDataUrl) {
+        alert('Silakan pilih file gambar tanda tangan Anda terlebih dahulu.');
+        return;
+      }
+      signatureDataUrl = uploadedDataUrl;
+    } else {
+      if (!hasDrawn) {
+        alert('Silakan goreskan tanda tangan Anda pada kotak terlebih dahulu.');
+        return;
+      }
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      signatureDataUrl = canvas.toDataURL('image/png');
+    }
 
     setIsSubmitting(true);
     try {
@@ -369,82 +490,203 @@ export function PublicSigningPage({ token }) {
           )}
         </div>
 
-        {/* Signature Canvas Box */}
+        {/* Signature Input Box (Draw or Upload) */}
         <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-              <PenTool className="w-4 h-4 text-indigo-600" />
-              <span>Goreskan Tanda Tangan Anda</span>
+          {/* Mode Tabs */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setSignMode('draw')}
+              className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                signMode === 'draw'
+                  ? 'bg-white text-indigo-700 shadow-xs border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <PenTool className="w-3.5 h-3.5" />
+              <span>Goreskan TTD</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSignMode('upload')}
+              className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                signMode === 'upload'
+                  ? 'bg-white text-indigo-700 shadow-xs border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Upload Gambar</span>
+            </button>
+          </div>
+
+          {/* Draw Mode Panel (kept mounted via className so canvas strokes persist across tab switches) */}
+          <div className={signMode === 'draw' ? 'space-y-3' : 'hidden'}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                <PenTool className="w-4 h-4 text-indigo-600" />
+                <span>Goreskan Tanda Tangan Anda</span>
+              </div>
+              {hasDrawn && (
+                <button
+                  type="button"
+                  onClick={handleClearCanvas}
+                  className="text-xs text-rose-600 hover:text-rose-700 font-bold flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-50 border border-rose-200 active:scale-95 transition shadow-2xs"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Hapus / Ulangi</span>
+                </button>
+              )}
             </div>
-            {hasDrawn && (
+
+            {/* Canvas */}
+            <div className="relative border-2 border-dashed border-indigo-300 rounded-xl bg-slate-50/70 overflow-hidden touch-none shadow-inner">
+              <canvas
+                ref={canvasRef}
+                width={480}
+                height={220}
+                onMouseDown={startDrawing}
+                onMouseMove={draw}
+                onMouseUp={stopDrawing}
+                onMouseEnter={handleMouseEnter}
+                onMouseLeave={handleMouseLeave}
+                onTouchStart={startDrawing}
+                onTouchMove={draw}
+                onTouchEnd={() => {
+                  stopDrawing();
+                  setMousePos(null);
+                }}
+                className="w-full h-48 bg-white block cursor-crosshair"
+              />
+              {!hasDrawn && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-slate-400 space-y-1">
+                  <PenTool className="w-6 h-6 text-slate-300" />
+                  <span className="text-xs font-medium">Goreskan tanda tangan dengan Mouse atau Jari</span>
+                </div>
+              )}
+
+              {/* High-visibility Dynamic Cursor / Pen Tip Indicator */}
+              {mousePos && (
+                <div
+                  className="absolute pointer-events-none z-30 transform -translate-x-1/2 -translate-y-1/2 flex items-center justify-center"
+                  style={{ left: `${mousePos.x}px`, top: `${mousePos.y}px` }}
+                >
+                  <span className="w-3.5 h-3.5 rounded-full bg-blue-600 border-2 border-white shadow-md block"></span>
+                  <span className="w-6 h-6 rounded-full border border-blue-400/60 animate-ping absolute"></span>
+                </div>
+              )}
+            </div>
+
+            {/* Canvas Toolbar Below Canvas */}
+            <div className="flex items-center justify-between pt-0.5">
+              <span className="text-[11px] text-slate-500 font-medium">
+                {hasDrawn ? '✓ Tanda tangan sudah digoreskan' : 'Area kanvas masih kosong'}
+              </span>
               <button
                 type="button"
                 onClick={handleClearCanvas}
-                className="text-xs text-rose-600 hover:text-rose-700 font-bold flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-50 border border-rose-200 active:scale-95 transition shadow-2xs"
+                disabled={!hasDrawn}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition active:scale-95 ${
+                  hasDrawn 
+                    ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 shadow-xs cursor-pointer' 
+                    : 'bg-slate-100 text-slate-300 border border-slate-200 cursor-not-allowed opacity-60'
+                }`}
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Hapus / Ulangi</span>
+                <Eraser className="w-3.5 h-3.5" />
+                <span>Hapus Coretan</span>
               </button>
-            )}
+            </div>
           </div>
 
-          {/* Canvas */}
-          <div className="relative border-2 border-dashed border-indigo-300 rounded-xl bg-slate-50/70 overflow-hidden touch-none shadow-inner">
-            <canvas
-              ref={canvasRef}
-              width={480}
-              height={220}
-              onMouseDown={startDrawing}
-              onMouseMove={draw}
-              onMouseUp={stopDrawing}
-              onMouseEnter={handleMouseEnter}
-              onMouseLeave={handleMouseLeave}
-              onTouchStart={startDrawing}
-              onTouchMove={draw}
-              onTouchEnd={() => {
-                stopDrawing();
-                setMousePos(null);
-              }}
-              className="w-full h-48 bg-white block cursor-crosshair"
-            />
-            {!hasDrawn && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-slate-400 space-y-1">
-                <PenTool className="w-6 h-6 text-slate-300" />
-                <span className="text-xs font-medium">Goreskan tanda tangan dengan Mouse atau Jari</span>
+          {/* Upload Mode Panel */}
+          {signMode === 'upload' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                  <ImageIcon className="w-4 h-4 text-indigo-600" />
+                  <span>Upload File Tanda Tangan</span>
+                </div>
+                {uploadedDataUrl && (
+                  <button
+                    type="button"
+                    onClick={handleClearUpload}
+                    className="text-xs text-rose-600 hover:text-rose-700 font-bold flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-50 border border-rose-200 active:scale-95 transition shadow-2xs"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Ganti File</span>
+                  </button>
+                )}
               </div>
-            )}
 
-            {/* High-visibility Dynamic Cursor / Pen Tip Indicator */}
-            {mousePos && (
-              <div
-                className="absolute pointer-events-none z-30 transform -translate-x-1/2 -translate-y-1/2 flex items-center justify-center"
-                style={{ left: `${mousePos.x}px`, top: `${mousePos.y}px` }}
-              >
-                <span className="w-3.5 h-3.5 rounded-full bg-blue-600 border-2 border-white shadow-md block"></span>
-                <span className="w-6 h-6 rounded-full border border-blue-400/60 animate-ping absolute"></span>
-              </div>
-            )}
-          </div>
+              {!uploadedDataUrl ? (
+                <label className="w-full h-48 border-2 border-dashed border-indigo-300 rounded-xl bg-slate-50/70 hover:bg-indigo-50/40 flex flex-col items-center justify-center p-4 text-center cursor-pointer transition">
+                  <div className="w-12 h-12 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center mb-2">
+                    <Upload className="w-6 h-6" />
+                  </div>
+                  <span className="text-xs font-bold text-slate-800">
+                    Pilih Gambar Tanda Tangan (PNG / JPG)
+                  </span>
+                  <span className="text-[11px] text-slate-500 mt-1">
+                    Bisa pilih file PNG transparan atau foto tanda tangan di kertas putih
+                  </span>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleSignatureFileChange}
+                    className="hidden"
+                  />
+                </label>
+              ) : (
+                <div className="space-y-2.5">
+                  <div
+                    className="w-full h-44 border-2 border-indigo-200 rounded-xl flex items-center justify-center p-3 overflow-hidden"
+                    style={{
+                      backgroundImage:
+                        'linear-gradient(45deg, #f1f5f9 25%, transparent 25%), linear-gradient(-45deg, #f1f5f9 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #f1f5f9 75%), linear-gradient(-45deg, transparent 75%, #f1f5f9 75%)',
+                      backgroundSize: '16px 16px',
+                      backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
+                      backgroundColor: '#ffffff'
+                    }}
+                  >
+                    <img
+                      src={uploadedDataUrl}
+                      alt="Preview Tanda Tangan Upload"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  </div>
 
-          {/* Canvas Toolbar Below Canvas */}
-          <div className="flex items-center justify-between pt-0.5">
-            <span className="text-[11px] text-slate-500 font-medium">
-              {hasDrawn ? '✓ Tanda tangan sudah digoreskan' : 'Area kanvas masih kosong'}
-            </span>
-            <button
-              type="button"
-              onClick={handleClearCanvas}
-              disabled={!hasDrawn}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition active:scale-95 ${
-                hasDrawn 
-                  ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 shadow-xs cursor-pointer' 
-                  : 'bg-slate-100 text-slate-300 border border-slate-200 cursor-not-allowed opacity-60'
-              }`}
-            >
-              <Eraser className="w-3.5 h-3.5" />
-              <span>Hapus Coretan</span>
-            </button>
-          </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <label className="flex items-center gap-1.5 text-slate-700 font-medium cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={removeWhiteBg}
+                        onChange={(e) => handleToggleRemoveWhiteBg(e.target.checked)}
+                        className="rounded text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5"
+                      />
+                      <span>Hapus latar putih otomatis (transparan)</span>
+                    </label>
+                    <label className="text-indigo-700 font-bold cursor-pointer hover:underline shrink-0">
+                      <span>Pilih ulang</span>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleSignatureFileChange}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {uploadError && (
+                <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-700 font-medium">
+                  {uploadError}
+                </div>
+              )}
+            </div>
+          )}
 
           <p className="text-[10px] text-slate-500 text-center leading-snug pt-1">
             Dengan menandatangani, Anda menyetujui keabsahan dokumen <strong>{session.docTitle}</strong> sebagai <strong>{session.assignedName}</strong>.
@@ -454,10 +696,10 @@ export function PublicSigningPage({ token }) {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
             <button
               type="button"
-              onClick={handleClearCanvas}
-              disabled={!hasDrawn || isSubmitting}
+              onClick={handleClearActive}
+              disabled={!hasValidSignature || isSubmitting}
               className={`sm:col-span-1 py-3 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition active:scale-98 ${
-                hasDrawn && !isSubmitting
+                hasValidSignature && !isSubmitting
                   ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 shadow-xs cursor-pointer'
                   : 'bg-slate-100 text-slate-300 border-slate-200 cursor-not-allowed'
               }`}
@@ -468,10 +710,10 @@ export function PublicSigningPage({ token }) {
 
             <button
               type="button"
-              disabled={!hasDrawn || isSubmitting}
+              disabled={!hasValidSignature || isSubmitting}
               onClick={handleSubmitSignature}
               className={`sm:col-span-2 py-3 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-lg transition-all active:scale-98 ${
-                hasDrawn && !isSubmitting
+                hasValidSignature && !isSubmitting
                   ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white shadow-emerald-600/20 cursor-pointer'
                   : 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
               }`}
