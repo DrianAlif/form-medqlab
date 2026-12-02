@@ -22,6 +22,7 @@ export function ShareSignLinkModal({
   assignedName = 'Pejabat Terkait',
   formCategory = 'Dokumen Resmi',
   docTitle = 'Formulir Dokumen Resmi',
+  docId = null,
   totalAmount = 0,
   docDetails = {},
   onSignatureReceived
@@ -34,6 +35,10 @@ export function ShareSignLinkModal({
   const [receivedSig, setReceivedSig] = useState(null);
 
   const pollIntervalRef = useRef(null);
+  const onSignatureReceivedRef = useRef(onSignatureReceived);
+  useEffect(() => {
+    onSignatureReceivedRef.current = onSignatureReceived;
+  }, [onSignatureReceived]);
 
   const currentUrl = useMemo(() => {
     if (!shareData) return '';
@@ -51,7 +56,7 @@ export function ShareSignLinkModal({
       setError(null);
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
     }
-  }, [isOpen, slotField, assignedName]);
+  }, [isOpen, slotField, assignedName, docId]);
 
   // Polling listener when waiting for signature
   useEffect(() => {
@@ -64,8 +69,15 @@ export function ShareSignLinkModal({
               setPollStatus('signed');
               setReceivedSig(res.session.signature);
               clearInterval(pollIntervalRef.current);
-              if (onSignatureReceived) {
-                onSignatureReceived(res.session.signature, res.session.signerName, res.session.slotField || slotField, shareData.token);
+              if (onSignatureReceivedRef.current) {
+                onSignatureReceivedRef.current(
+                  res.session.signature,
+                  res.session.signerName,
+                  res.session.slotField || slotField,
+                  shareData.token,
+                  res.session.docId || docId,
+                  Boolean(res.session.syncedToDoc)
+                );
               }
             } else if (res.session.status === 'expired') {
               setPollStatus('expired');
@@ -96,6 +108,7 @@ export function ShareSignLinkModal({
         assignedName,
         formCategory,
         docTitle,
+        docId,
         totalAmount,
         docDetails,
         durationMs: 3600000 // 1 hour

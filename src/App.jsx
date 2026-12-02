@@ -31,7 +31,7 @@ import {
   initialCutiData
 } from './utils/sampleData';
 import { handleDownloadPDF, handlePrintDocument } from './utils/pdfExport';
-import { saveDocument } from './api/client';
+import { saveDocument, fetchDocumentById } from './api/client';
 import { CheckCircle2, AlertCircle, RefreshCw, ZoomIn, ZoomOut, RotateCcw, Eye, Edit3, Download, Save, ExternalLink, X } from 'lucide-react';
 
 const TAB_LABELS = {
@@ -125,6 +125,33 @@ function MainApp() {
   const [suratData, setSuratData] = useState(initialSuratData);
   const [cutiData, setCutiData] = useState(initialCutiData);
 
+  // Refs for fresh access inside async polling callbacks (avoids React 18 stale closures / batched state misses)
+  const formDataByTabRef = React.useRef({});
+  formDataByTabRef.current = {
+    kosan: kosanData,
+    makan: makanData,
+    lembur: lemburData,
+    akomodasi: akomodasiData,
+    pembelian: pembelianData,
+    surat: suratData,
+    cuti: cutiData
+  };
+
+  const setDataForTab = (tab, nextData) => {
+    formDataByTabRef.current[tab] = nextData;
+    const setters = {
+      kosan: setKosanData,
+      makan: setMakanData,
+      lembur: setLemburData,
+      akomodasi: setAkomodasiData,
+      pembelian: setPembelianData,
+      surat: setSuratData,
+      cuti: setCutiData
+    };
+    const setter = setters[tab];
+    if (setter) setter(nextData);
+  };
+
   // Responsive default Zoom Level
   const [zoomLevel, setZoomLevel] = useState(0.85);
 
@@ -158,6 +185,7 @@ function MainApp() {
     assignedName: '',
     formCategory: '',
     docTitle: '',
+    docId: null,
     totalAmount: 0,
     docDetails: {}
   });
@@ -215,13 +243,22 @@ function MainApp() {
     }
   };
 
-  // Click on toast jumps straight to the corresponding tab/form without having to search for it
-  const handleToastClick = () => {
+  // Click on toast jumps straight to the corresponding tab/document without having to search for it
+  const handleToastClick = async () => {
     if (!toast) return;
-    if (toast.targetTab) {
-      setActiveTab(toast.targetTab);
-    }
+    const { targetTab, targetDocId } = toast;
     setToast(null);
+
+    if (targetDocId && activeDocsRef.current[targetTab]?.id !== targetDocId) {
+      const freshDoc = await fetchDocumentById(targetDocId);
+      if (freshDoc) {
+        handleLoadDocument(freshDoc);
+        return;
+      }
+    }
+    if (targetTab) {
+      setActiveTab(targetTab);
+    }
   };
 
   // Zoom Controls
@@ -311,22 +348,24 @@ function MainApp() {
   };
 
   // Immediate Auto-Save to Cloudflare D1 whenever any signature is applied or received
-  const autoSaveSignature = async (targetTab, updatedData, slotLabel = '') => {
+  const autoSaveSignature = async (targetTab, updatedData, slotLabel = '', explicitDocId = null) => {
     try {
       const { title, total } = getDocMeta(targetTab, updatedData);
       const activeDoc = activeDocsRef.current[targetTab];
-      const targetDocId = activeDoc?.id || null;
+      const targetDocId = explicitDocId || activeDoc?.id || null;
 
       const res = await saveDocument(targetTab, title, updatedData, total, targetDocId);
       if (res && res.success && res.doc) {
+        const docMetaObj = {
+          id: res.doc.id,
+          title: res.doc.title || title,
+          created_at: res.doc.created_at,
+          updated_at: res.doc.updated_at
+        };
+        activeDocsRef.current = { ...activeDocsRef.current, [targetTab]: docMetaObj };
         setActiveDocs(prev => ({
           ...prev,
-          [targetTab]: {
-            id: res.doc.id,
-            title: res.doc.title || title,
-            created_at: res.doc.created_at,
-            updated_at: res.doc.updated_at
-          }
+          [targetTab]: docMetaObj
         }));
         showToast(`Tanda tangan ${slotLabel ? `"${slotLabel}" ` : ''}tersimpan otomatis ke D1!`, 'success');
       }
@@ -335,77 +374,82 @@ function MainApp() {
     }
   };
 
+  // Shared helper to apply a signature and optional signer name onto a form's data object
+  const applySignatureToFormData = (prevData, slotField, signature, signerName = '') => {
+    if (!prevData || !slotField) return prevData;
+    if (slotField.startsWith('makan_item_')) {
+      const itemIdx = parseInt(slotField.replace('makan_item_', ''), 10);
+      const newItems = [...(prevData.items || [])];
+      if (newItems[itemIdx]) {
+        newItems[itemIdx] = { ...newItems[itemIdx], ttd: signature };
+        return { ...prevData, items: newItems };
+      }
+      return prevData;
+    }
+    const updated = { ...prevData, [slotField]: signature };
+    if (slotField.endsWith('Sign')) {
+      const nameField = slotField.replace(/Sign$/, 'Nama');
+      const cleanSigner = String(signerName || '').trim();
+      if (!updated[nameField] && cleanSigner && cleanSigner.toLowerCase() !== 'pejabat terkait') {
+        updated[nameField] = cleanSigner;
+      }
+    }
+    return updated;
+  };
+
+  const doesTokenMatchFormData = (t, screenData) => {
+    if (!t || !screenData) return false;
+    const d = t.docDetails || {};
+    const cmp = (a, b) => Boolean(String(a || '').trim() && String(b || '').trim() && String(a).trim().toLowerCase() === String(b).trim().toLowerCase());
+    const diff = (a, b) => Boolean(String(a || '').trim() && String(b || '').trim() && String(a).trim().toLowerCase() !== String(b).trim().toLowerCase());
+
+    if (diff(d.periode, screenData.periode) || diff(d.nomorSurat, screenData.nomorSurat) || diff(d.bulan, screenData.bulan)) {
+      return false;
+    }
+    if (cmp(d.periode, screenData.periode) || cmp(d.nomorSurat, screenData.nomorSurat) || cmp(d.bulan, screenData.bulan)) {
+      return true;
+    }
+    return cmp(d.dibayarkanKepada, screenData.dibayarkanKepada) || cmp(d.nama, screenData.nama);
+  };
+
   // Save Signature callback from Canvas Modal
   const handleSaveSignature = (dataUrl) => {
     const { targetField, title } = sigModal;
     if (!targetField) return;
 
-    let updatedData = null;
-    if (activeTab === 'kosan') {
-      updatedData = { ...kosanData, [targetField]: dataUrl };
-      setKosanData(updatedData);
-    } else if (activeTab === 'makan') {
-      if (targetField.startsWith('makan_item_')) {
-        const itemIdx = parseInt(targetField.replace('makan_item_', ''), 10);
-        const newItems = [...(makanData.items || [])];
-        if (newItems[itemIdx]) {
-          newItems[itemIdx] = { ...newItems[itemIdx], ttd: dataUrl };
-          updatedData = { ...makanData, items: newItems };
-          setMakanData(updatedData);
-        }
-      } else {
-        updatedData = { ...makanData, [targetField]: dataUrl };
-        setMakanData(updatedData);
-      }
-    } else if (activeTab === 'lembur') {
-      updatedData = { ...lemburData, [targetField]: dataUrl };
-      setLemburData(updatedData);
-    } else if (activeTab === 'akomodasi') {
-      updatedData = { ...akomodasiData, [targetField]: dataUrl };
-      setAkomodasiData(updatedData);
-    } else if (activeTab === 'pembelian') {
-      updatedData = { ...pembelianData, [targetField]: dataUrl };
-      setPembelianData(updatedData);
-    } else if (activeTab === 'surat') {
-      updatedData = { ...suratData, [targetField]: dataUrl };
-      setSuratData(updatedData);
-    } else if (activeTab === 'cuti') {
-      updatedData = { ...cutiData, [targetField]: dataUrl };
-      setCutiData(updatedData);
-    }
-
+    const currentData = formDataByTabRef.current[activeTab];
+    const updatedData = applySignatureToFormData(currentData, targetField, dataUrl);
     if (updatedData) {
+      setDataForTab(activeTab, updatedData);
       autoSaveSignature(activeTab, updatedData, title || targetField);
     }
   };
 
   // Open 1-Hour Guest Signing Link Modal (WhatsApp Sharing)
-  const handleOpenShareSign = (slotField, slotTitle, assignedName) => {
+  const handleOpenShareSign = async (slotField, slotTitle, assignedName) => {
+    const sourceTab = activeTab;
+    const details = formDataByTabRef.current[sourceTab] || {};
     let cat = 'Dokumen Resmi';
     let title = 'Pengajuan Dokumen';
     let total = 0;
-    let details = {};
 
-    if (activeTab === 'kosan') {
+    if (sourceTab === 'kosan') {
       cat = 'Uang Kosan';
-      title = `Pengajuan Kosan - ${kosanData.rumahSakit || 'RSCM'}`;
-      const pCats = getNormalizedParentCategories(kosanData);
+      title = `Pengajuan Kosan - ${details.rumahSakit || 'RSCM'}`;
+      const pCats = getNormalizedParentCategories(details);
       total = pCats.reduce((accP, p) => accP + (p.subCategories || []).reduce((accS, s) => accS + (s.items || []).reduce((accI, it) => accI + ((Number(it.qty) || 0) * (Number(it.hargaSatuan) || 0)), 0), 0), 0);
-      details = kosanData;
-    } else if (activeTab === 'makan') {
+    } else if (sourceTab === 'makan') {
       cat = 'Uang Makan';
-      title = `Pengajuan Makan - ${makanData.dibayarkanKepada || 'Tim'}`;
-      total = (makanData.items || []).reduce((acc, it) => acc + ((Number(it.qty || it.porsi) || 0) * (Number(it.hargaSatuan) || 0)), 0);
-      details = makanData;
-    } else if (activeTab === 'lembur') {
+      title = `Pengajuan Makan - ${details.dibayarkanKepada || 'Tim'}`;
+      total = (details.items || []).reduce((acc, it) => acc + ((Number(it.qty || it.porsi) || 0) * (Number(it.hargaSatuan) || 0)), 0);
+    } else if (sourceTab === 'lembur') {
       cat = 'Uang Lembur';
-      title = `Lembur - ${lemburData.nama || 'Pegawai'}`;
-      total = (lemburData.items || []).reduce((acc, it) => acc + (Number(it.jamCount) || 0), 0);
-      details = lemburData;
-    } else if (activeTab === 'akomodasi') {
+      title = `Lembur - ${details.nama || 'Pegawai'}`;
+      total = (details.items || []).reduce((acc, it) => acc + (Number(it.jamCount) || 0), 0);
+    } else if (sourceTab === 'akomodasi') {
       cat = 'Laporan Akomodasi';
-      title = `Akomodasi - ${akomodasiData.nama || 'Pegawai'} (${akomodasiData.customer || 'Project'})`;
-      total = (akomodasiData.items || []).reduce((acc, it) => {
+      title = `Akomodasi - ${details.nama || 'Pegawai'} (${details.customer || 'Project'})`;
+      total = (details.items || []).reduce((acc, it) => {
         return acc + (Number(it.bensin) || 0) +
           (Number(it.tolParkir) || 0) +
           (Number(it.pjs) || 0) +
@@ -415,105 +459,85 @@ function MainApp() {
           (Number(it.fotocopy) || 0) +
           (Number(it.lainLain) || 0);
       }, 0);
-      details = akomodasiData;
-    } else if (activeTab === 'pembelian') {
+    } else if (sourceTab === 'pembelian') {
       cat = 'Pembelian Barang';
-      title = `Pembelian Barang - ${pembelianData.nama || 'Pemesan'}`;
-      total = (pembelianData.items || []).reduce((acc, it) => acc + ((Number(it.qty) || 0) * (Number(it.hargaSatuan) || 0)), 0);
-      details = pembelianData;
-    } else if (activeTab === 'surat') {
+      title = `Pembelian Barang - ${details.nama || 'Pemesan'}`;
+      total = (details.items || []).reduce((acc, it) => acc + ((Number(it.qty) || 0) * (Number(it.hargaSatuan) || 0)), 0);
+    } else if (sourceTab === 'surat') {
       cat = 'Surat Tugas & SPPD';
-      title = `Surat Tugas - ${suratData.personelNama || 'Personel'}`;
-      details = suratData;
-    } else if (activeTab === 'cuti') {
+      title = `Surat Tugas - ${details.personelNama || 'Personel'}`;
+    } else if (sourceTab === 'cuti') {
       cat = 'Form Cuti';
-      title = `Permohonan Cuti - ${cutiData.nama || 'Karyawan'}`;
-      total = Number(cutiData.jumlahHari) || 1;
-      details = cutiData;
+      title = `Permohonan Cuti - ${details.nama || 'Karyawan'}`;
+      total = Number(details.jumlahHari) || 1;
+    }
+
+    // Ensure the document draft exists in D1 first so backend can persist incoming signatures directly by docId
+    const existingDoc = activeDocsRef.current[sourceTab];
+    let targetDocId = existingDoc?.id || null;
+    try {
+      const { title: metaTitle, total: metaTotal } = getDocMeta(sourceTab, details);
+      const saved = await saveDocument(sourceTab, metaTitle, details, metaTotal, targetDocId);
+      if (saved?.doc?.id) {
+        targetDocId = saved.doc.id;
+        const docMetaObj = {
+          id: saved.doc.id,
+          title: saved.doc.title || metaTitle,
+          created_at: saved.doc.created_at,
+          updated_at: saved.doc.updated_at
+        };
+        activeDocsRef.current = { ...activeDocsRef.current, [sourceTab]: docMetaObj };
+        setActiveDocs(prev => ({ ...prev, [sourceTab]: docMetaObj }));
+      }
+    } catch (err) {
+      console.warn('Pre-save before share sign failed:', err);
     }
 
     setShareSignModal({
       isOpen: true,
+      targetTab: sourceTab,
       slotField,
       slotTitle: slotTitle || 'Tanda Tangan',
       assignedName: assignedName || '',
       formCategory: cat,
       docTitle: title,
+      docId: targetDocId,
       totalAmount: total,
       docDetails: details
     });
   };
 
   // Immediate callback when public signature received from modal's live listener
-  const handleSignatureReceivedFromShare = (signature, signerName, slotFieldParam, tokenParam) => {
+  const handleSignatureReceivedFromShare = async (signature, signerName, slotFieldParam, tokenParam, docIdParam = null, syncedOnServer = false) => {
     const slotField = slotFieldParam || shareSignModal.slotField;
+    const modalTab = shareSignModal.targetTab || activeTab;
+    const targetDocId = docIdParam || shareSignModal.docId || activeDocsRef.current[modalTab]?.id || null;
     if (!slotField) return;
 
     if (tokenParam) {
       markTokenAsProcessed(tokenParam);
     }
 
-    let updatedData = null;
-    if (activeTab === 'kosan') {
-      updatedData = { ...kosanData, [slotField]: signature };
-      if (signerName) {
-        const nameField = slotField.replace('Sign', 'Nama');
-        if (!updatedData[nameField]) updatedData[nameField] = signerName;
+    const isSameDocOnScreen = !targetDocId || activeDocsRef.current[modalTab]?.id === targetDocId;
+    if (isSameDocOnScreen) {
+      const nextData = applySignatureToFormData(formDataByTabRef.current[modalTab], slotField, signature, signerName);
+      setDataForTab(modalTab, nextData);
+      await autoSaveSignature(modalTab, nextData, shareSignModal.slotTitle || slotField, targetDocId);
+    } else if (!syncedOnServer && targetDocId) {
+      const targetDoc = await fetchDocumentById(targetDocId);
+      if (targetDoc?.data) {
+        const nextDocData = applySignatureToFormData(targetDoc.data, slotField, signature, signerName);
+        const { title: metaTitle, total: metaTotal } = getDocMeta(modalTab, nextDocData);
+        await saveDocument(modalTab, targetDoc.title || metaTitle, nextDocData, metaTotal, targetDocId);
       }
-      setKosanData(updatedData);
-    } else if (activeTab === 'makan') {
-      updatedData = { ...makanData, [slotField]: signature };
-      if (signerName) {
-        const nameField = slotField.replace('Sign', 'Nama');
-        if (!updatedData[nameField]) updatedData[nameField] = signerName;
-      }
-      setMakanData(updatedData);
-    } else if (activeTab === 'lembur') {
-      updatedData = { ...lemburData, [slotField]: signature };
-      if (signerName) {
-        const nameField = slotField.replace('Sign', 'Nama');
-        if (!updatedData[nameField]) updatedData[nameField] = signerName;
-      }
-      setLemburData(updatedData);
-    } else if (activeTab === 'akomodasi') {
-      updatedData = { ...akomodasiData, [slotField]: signature };
-      if (signerName) {
-        const nameField = slotField.replace('Sign', 'Nama');
-        if (!updatedData[nameField]) updatedData[nameField] = signerName;
-      }
-      setAkomodasiData(updatedData);
-    } else if (activeTab === 'pembelian') {
-      updatedData = { ...pembelianData, [slotField]: signature };
-      if (signerName) {
-        const nameField = slotField.replace('Sign', 'Nama');
-        if (!updatedData[nameField]) updatedData[nameField] = signerName;
-      }
-      setPembelianData(updatedData);
-    } else if (activeTab === 'surat') {
-      updatedData = { ...suratData, [slotField]: signature };
-      if (signerName) {
-        const nameField = slotField.replace('Sign', 'Nama');
-        if (!updatedData[nameField]) updatedData[nameField] = signerName;
-      }
-      setSuratData(updatedData);
-    } else if (activeTab === 'cuti') {
-      updatedData = { ...cutiData, [slotField]: signature };
-      if (signerName) {
-        const nameField = slotField.replace('Sign', 'Nama');
-        if (!updatedData[nameField]) updatedData[nameField] = signerName;
-      }
-      setCutiData(updatedData);
-    }
-
-    if (updatedData) {
-      autoSaveSignature(activeTab, updatedData, shareSignModal.slotTitle || slotField);
     }
 
     showToast({
-      message: `Tanda tangan untuk ${shareSignModal.slotTitle || slotField} berhasil diterima dari WhatsApp!`,
+      message: `Tanda tangan untuk ${shareSignModal.slotTitle || slotField} berhasil diterima & tersimpan di D1!`,
       type: 'success',
-      targetTab: activeTab,
-      targetLabel: TAB_LABELS[activeTab]
+      targetTab: modalTab,
+      targetDocId,
+      targetLabel: TAB_LABELS[modalTab]
     });
   };
 
@@ -523,11 +547,11 @@ function MainApp() {
       const recentTokens = await getRecentSignTokens();
       if (!Array.isArray(recentTokens) || recentTokens.length === 0) return;
 
-      // On initial mount, register all past signed tokens so old tokens never re-fire or overwrite manual edits
+      // On initial mount, register past already-synced signed tokens so old tokens never spam toasts on refresh
       if (isInitialSyncRef.current) {
         isInitialSyncRef.current = false;
         recentTokens.forEach(t => {
-          if (t.token) {
+          if (t.token && t.status === 'signed') {
             processedTokensRef.current.add(t.token);
           }
         });
@@ -535,11 +559,11 @@ function MainApp() {
         return;
       }
 
-      // Process only new live tokens that haven't been applied yet
+      // Process only new live tokens signed during this session
       for (const t of recentTokens) {
         if (t.status === 'signed' && t.signature && t.slotField && t.token) {
           if (processedTokensRef.current.has(t.token)) {
-            continue; // Already processed! Never overwrite manual changes
+            continue;
           }
 
           markTokenAsProcessed(t.token);
@@ -563,60 +587,28 @@ function MainApp() {
             targetTab = 'surat';
           } else if (cat.includes('cuti') || title.includes('cuti')) {
             targetTab = 'cuti';
-          } else {
-            targetTab = 'kosan';
           }
 
-          const nameField = slot.replace('Sign', 'Nama');
-          let updatedData = null;
+          const activeDoc = activeDocsRef.current[targetTab];
+          const currentScreenData = formDataByTabRef.current[targetTab];
+          const isSameDocOnScreen = t.docId
+            ? (activeDoc?.id === t.docId)
+            : doesTokenMatchFormData(t, currentScreenData);
 
-          if (targetTab === 'kosan') {
-            setKosanData(prev => {
-              updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
-              return updatedData;
-            });
-          } else if (targetTab === 'makan') {
-            setMakanData(prev => {
-              updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
-              return updatedData;
-            });
-          } else if (targetTab === 'lembur') {
-            setLemburData(prev => {
-              updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
-              return updatedData;
-            });
-          } else if (targetTab === 'akomodasi') {
-            setAkomodasiData(prev => {
-              updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
-              return updatedData;
-            });
-          } else if (targetTab === 'pembelian') {
-            setPembelianData(prev => {
-              updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
-              return updatedData;
-            });
-          } else if (targetTab === 'surat') {
-            setSuratData(prev => {
-              updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
-              return updatedData;
-            });
-          } else if (targetTab === 'cuti') {
-            setCutiData(prev => {
-              updatedData = { ...prev, [slot]: sig, [nameField]: prev[nameField] || signer || prev[nameField] };
-              return updatedData;
-            });
+          if (isSameDocOnScreen && currentScreenData) {
+            const nextData = applySignatureToFormData(currentScreenData, slot, sig, signer);
+            setDataForTab(targetTab, nextData);
+            if (!t.syncedToDoc || activeDoc?.id) {
+              await autoSaveSignature(targetTab, nextData, t.slotTitle || slot, t.docId || activeDoc?.id || null);
+            }
           }
 
-          // Auto-save the updated document to D1
-          if (updatedData) {
-            autoSaveSignature(targetTab, updatedData, t.slotTitle || slot);
-          }
-
-          // Show interactive clickable notification
+          // Show interactive clickable notification (opens exact doc if another draft is currently on screen)
           showToast({
-            message: `Tanda tangan "${signer}" tersimpan otomatis ke D1!`,
+            message: `Tanda tangan "${signer}" (${t.docTitle || TAB_LABELS[targetTab]}) tersimpan otomatis ke D1!`,
             type: 'success',
-            targetTab: targetTab,
+            targetTab,
+            targetDocId: t.docId || null,
             targetLabel: TAB_LABELS[targetTab],
             slotTitle: t.slotTitle || slot
           });
@@ -638,14 +630,20 @@ function MainApp() {
   // Reset to Sample Template Data (Detaches active draft ID)
   const handleResetSample = () => {
     if (window.confirm('Muat ulang data contoh template untuk kategori ini? Status draf aktif saat ini akan dilepas.')) {
-      if (activeTab === 'kosan') setKosanData(initialKosanData);
-      if (activeTab === 'makan') setMakanData(initialMakanData);
-      if (activeTab === 'lembur') setLemburData(initialLemburData);
-      if (activeTab === 'akomodasi') setAkomodasiData(initialAkomodasiData);
-      if (activeTab === 'pembelian') setPembelianData(initialPembelianData);
-      if (activeTab === 'surat') setSuratData(initialSuratData);
-      if (activeTab === 'cuti') setCutiData(initialCutiData);
+      const initialMap = {
+        kosan: initialKosanData,
+        makan: initialMakanData,
+        lembur: initialLemburData,
+        akomodasi: initialAkomodasiData,
+        pembelian: initialPembelianData,
+        surat: initialSuratData,
+        cuti: initialCutiData
+      };
+      if (initialMap[activeTab]) {
+        setDataForTab(activeTab, initialMap[activeTab]);
+      }
 
+      activeDocsRef.current = { ...activeDocsRef.current, [activeTab]: null };
       setActiveDocs(prev => ({
         ...prev,
         [activeTab]: null
@@ -656,6 +654,7 @@ function MainApp() {
 
   // Start fresh new draft (detaches current active draft ID)
   const handleNewDoc = () => {
+    activeDocsRef.current = { ...activeDocsRef.current, [activeTab]: null };
     setActiveDocs(prev => ({
       ...prev,
       [activeTab]: null
@@ -672,14 +671,16 @@ function MainApp() {
 
     const res = await saveDocument(activeTab, title, currentData, total, targetDocId);
     if (res && res.success && res.doc) {
+      const docMetaObj = {
+        id: res.doc.id,
+        title: res.doc.title || title,
+        created_at: res.doc.created_at,
+        updated_at: res.doc.updated_at
+      };
+      activeDocsRef.current = { ...activeDocsRef.current, [activeTab]: docMetaObj };
       setActiveDocs(prev => ({
         ...prev,
-        [activeTab]: {
-          id: res.doc.id,
-          title: res.doc.title || title,
-          created_at: res.doc.created_at,
-          updated_at: res.doc.updated_at
-        }
+        [activeTab]: docMetaObj
       }));
       if (targetDocId) {
         showToast(`Draf "${title}" berhasil diperbarui di D1!`);
@@ -710,30 +711,28 @@ function MainApp() {
       parsedData = {};
     }
 
-    if (targetType === 'kosan') {
-      setKosanData({ ...initialKosanData, ...parsedData });
-    } else if (targetType === 'makan') {
-      setMakanData({ ...initialMakanData, ...parsedData });
-    } else if (targetType === 'lembur') {
-      setLemburData({ ...initialLemburData, ...parsedData });
-    } else if (targetType === 'akomodasi') {
-      setAkomodasiData({ ...initialAkomodasiData, ...parsedData });
-    } else if (targetType === 'pembelian') {
-      setPembelianData({ ...initialPembelianData, ...parsedData });
-    } else if (targetType === 'surat') {
-      setSuratData({ ...initialSuratData, ...parsedData });
-    } else if (targetType === 'cuti') {
-      setCutiData({ ...initialCutiData, ...parsedData });
-    }
+    const initialMap = {
+      kosan: initialKosanData,
+      makan: initialMakanData,
+      lembur: initialLemburData,
+      akomodasi: initialAkomodasiData,
+      pembelian: initialPembelianData,
+      surat: initialSuratData,
+      cuti: initialCutiData
+    };
+    const nextLoaded = { ...(initialMap[targetType] || initialKosanData), ...parsedData };
+    setDataForTab(targetType, nextLoaded);
 
+    const docMetaObj = {
+      id: doc.id,
+      title: doc.title,
+      created_at: doc.created_at,
+      updated_at: doc.updated_at
+    };
+    activeDocsRef.current = { ...activeDocsRef.current, [targetType]: docMetaObj };
     setActiveDocs(prev => ({
       ...prev,
-      [targetType]: {
-        id: doc.id,
-        title: doc.title,
-        created_at: doc.created_at,
-        updated_at: doc.updated_at
-      }
+      [targetType]: docMetaObj
     }));
 
     showToast(`Dokumen "${doc.title || 'Draft'}" berhasil dimuat!`);
@@ -1107,6 +1106,7 @@ function MainApp() {
         assignedName={shareSignModal.assignedName}
         formCategory={shareSignModal.formCategory}
         docTitle={shareSignModal.docTitle}
+        docId={shareSignModal.docId}
         totalAmount={shareSignModal.totalAmount}
         docDetails={shareSignModal.docDetails}
         onSignatureReceived={handleSignatureReceivedFromShare}

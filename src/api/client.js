@@ -25,6 +25,27 @@ export async function fetchSavedDocuments() {
   }
 }
 
+export async function fetchDocumentById(id) {
+  if (!id) return null;
+  try {
+    const res = await fetch(`/api/documents/${encodeURIComponent(id)}`);
+    if (res.ok) {
+      const doc = await res.json();
+      if (doc && doc.id) return doc;
+    }
+  } catch (err) {
+    console.warn('Could not fetch single document from /api/documents:', err);
+  }
+
+  try {
+    const local = localStorage.getItem(LOCAL_STORAGE_KEY_DOCS);
+    const list = local ? JSON.parse(local) : [];
+    return Array.isArray(list) ? (list.find(d => d.id === id) || null) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function saveDocument(type, title, data, totalAmount = 0, docId = null) {
   const isUpdate = Boolean(docId);
   const now = new Date().toISOString();
